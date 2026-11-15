@@ -17,12 +17,12 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class ExperimentTests(unittest.TestCase):
     def config(self):
-        config = load_config(ROOT / "experiments/pilot.json")
+        config = load_config(ROOT / "experiments/archive/pilot.json")
         config["scenarios"] = config["scenarios"][:1]
         return config
 
     def test_full_factorial_coverage_and_stable_ids(self):
-        config = load_config(ROOT / "experiments/full.json")
+        config = load_config(ROOT / "experiments/archive/full.json")
         cases = expand_cases(config)
         self.assertEqual(len(cases), 72)
         self.assertEqual(len({c["id"] for c in cases}), 72)
@@ -103,7 +103,7 @@ class ExperimentTests(unittest.TestCase):
             self.assertEqual(metrics["usage_all_saved_attempts"]["attempted_requests"], 2)
 
     def test_game_comparisons_match_budgets_assignments_and_chat(self):
-        config = load_config(ROOT / "experiments/full.json")
+        config = load_config(ROOT / "experiments/archive/full.json")
         all_cases = expand_cases(config)
         cases = [all_cases[i] for i in (0, 1, 36, 37)]
         with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):

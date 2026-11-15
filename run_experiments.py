@@ -165,7 +165,7 @@ def run_suite(directory: Path, manifest: dict, *, limit: int | None = None,
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--config", type=Path, default=Path("experiments/pilot.json"))
+    parser.add_argument("--config", type=Path, default=Path("experiments/nine_games.json"))
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--plan", action="store_true", help="Preview only (the default)")
     mode.add_argument("--dry-run", action="store_true", help="Run scripted players, no model usage")

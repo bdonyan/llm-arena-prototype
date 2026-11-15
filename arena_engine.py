@@ -320,21 +320,34 @@ class CodexPolicy:
         if not observation["chat_enabled"]:
             prompt += "\nChat is disabled. Set message to the empty string."
         prompt += "\nYour permitted observation:\n" + json.dumps(observation)
-        self.calls += 1
         self.journal.write("request", backend="codex", actor=observation["you"],
                            model=model, observation=observation)
-        print(f"    Waiting for Codex ({observation['you']}, {model})...", flush=True)
+        text = self.complete_text(model, prompt, observation["you"], schema=ACTION_SCHEMA)
+        try:
+            return json.loads(text)
+        except json.JSONDecodeError:
+            raise RuntimeError("Codex returned invalid action JSON; run aborted.") from None
+
+    def complete_text(self, model: str, prompt: str, actor: str,
+                      schema: dict | None = None) -> str:
+        """Plain-language generation; optional schema preserves the trading API."""
+        self.calls += 1
+        self.journal.write("model_request", backend="codex", actor=actor,
+                           requested_model=model, prompt=prompt, structured=schema is not None)
+        print(f"    Waiting for Codex ({actor}, {model})...", flush=True)
         # Fresh empty working directories prevent loading the experiment's code,
         # logs, or other players' instructions. Shell, apps, plugins, and agent
         # delegation are disabled; no shared conversation is resumed.
         with tempfile.TemporaryDirectory(prefix="arena-player-") as temporary:
             root = Path(temporary)
             schema_path, output_path = root / "action.schema.json", root / "action.json"
-            schema_path.write_text(json.dumps(ACTION_SCHEMA), encoding="utf-8")
             command = [self.binary, "exec", "--ignore-user-config", "--ephemeral",
                        "--skip-git-repo-check", "--sandbox", "read-only", "--json",
-                       "--model", model, "--output-schema", str(schema_path),
+                       "--model", model,
                        "--output-last-message", str(output_path), "-C", str(root)]
+            if schema is not None:
+                schema_path.write_text(json.dumps(schema), encoding="utf-8")
+                command.extend(["--output-schema", str(schema_path)])
             overrides = {
                 "forced_login_method": '"chatgpt"',
                 "project_doc_max_bytes": "0",
@@ -358,7 +371,7 @@ class CodexPolicy:
                 process = subprocess.run(command, input=prompt, env=self.env,
                                          capture_output=True, text=True, timeout=self.timeout)
             except subprocess.TimeoutExpired:
-                raise RuntimeError(f"Codex exceeded {self.timeout}s for {observation['you']}; run aborted.") from None
+                raise RuntimeError(f"Codex exceeded {self.timeout}s for {actor}; run aborted.") from None
             events = []
             for line in process.stdout.splitlines():
                 try:
@@ -372,11 +385,11 @@ class CodexPolicy:
                     usage = event.get("usage", {})
                     self.input_tokens += usage.get("input_tokens", 0)
                     self.output_tokens += usage.get("output_tokens", 0)
-                    self.journal.write("codex_usage", actor=observation["you"], usage=usage)
+                    self.journal.write("codex_usage", actor=actor, usage=usage)
                 item_type = event.get("item", {}).get("type")
                 if item_type in {"command_execution", "mcp_tool_call", "web_search", "file_change"}:
                     raise RuntimeError("Codex attempted a tool action; episode excluded to protect information boundaries.")
-            self.journal.write("codex_status", actor=observation["you"], model=model,
+            self.journal.write("codex_status", actor=actor, model=model,
                                returncode=process.returncode,
                                event_types=[e.get("type") for e in events])
             if process.returncode or not output_path.is_file():
@@ -386,13 +399,12 @@ class CodexPolicy:
                     process.stderr + "\n" + process.stdout, encoding="utf-8")
                 raise RuntimeError("Codex could not finish the move. Check the saved codex-error log "
                                    "for login, network, sandbox, model access, or usage-limit errors.")
-            try:
-                action = json.loads(output_path.read_text(encoding="utf-8"))
-            except json.JSONDecodeError:
-                raise RuntimeError("Codex returned invalid action JSON; run aborted.") from None
-            self.journal.write("response", backend="codex", actor=observation["you"],
-                               requested_model=model, action=action)
-            return action
+            text = output_path.read_text(encoding="utf-8").strip()
+            if not text:
+                raise RuntimeError("Codex returned an empty response; run aborted.")
+            self.journal.write("response", backend="codex", actor=actor,
+                               requested_model=model, text=text)
+            return text
 
 
 class ScriptedPolicy:

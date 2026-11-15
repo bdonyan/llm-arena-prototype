@@ -1,5 +1,8 @@
 # Nine real-model games: results
 
+For the full explanation of the setup, code, and all nine negotiations, read
+[MEETING_REPORT.md](MEETING_REPORT.md). This file is the shorter results overview.
+
 **All nine games completed. These are real Codex model decisions, not scripted checks.**
 
 The study used three requested model IDs: Luna (`gpt-6-luna`), Sol (`gpt-6-sol`), and Sol 6.1 (`gpt-6.1-sol`). Each model played each role once in each scenario. Every configuration was run once, with chat enabled and sealed bids. There was no chat-off comparison in this study.
@@ -82,11 +85,11 @@ We now have preliminary observations to discuss; this is not yet evidence of a n
 
 The nine games used **69 player requests**, with 763,328 reported input tokens and 5,919 output tokens. The Codex input total includes its agent-runtime overhead; it is not a separate dollar bill and does consume subscription allowance. No extra live games were run beyond these nine.
 
-- [Study configuration](experiments/nine_games.json)
-- [Detailed HTML report](examples/nine-games/report.html)
-- [Results table as CSV](examples/nine-games/episodes.csv)
-- [Exact plan and provenance](examples/nine-games/manifest.json)
+- [Study configuration](../experiments/nine_games.json)
+- [Detailed HTML report](evidence/nine-games/report.html)
+- [Results table as CSV](evidence/nine-games/episodes.csv)
+- [Exact plan and provenance](evidence/nine-games/manifest.json)
 
-- [Game 1 terminal transcript](examples/nine-games/game-1.txt)
-- [Game 5 terminal transcript](examples/nine-games/game-5.txt)
-- [Game 7 terminal transcript](examples/nine-games/game-7.txt)
+- [Game 1 terminal transcript](evidence/nine-games/game-1.txt)
+- [Game 5 terminal transcript](evidence/nine-games/game-5.txt)
+- [Game 7 terminal transcript](evidence/nine-games/game-7.txt)
