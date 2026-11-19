@@ -1,14 +1,64 @@
 # Multi-agent natural-language persuasion pilot
 
 This research prototype studies how language models persuade another agent when
-competing offers have identical economic terms. Two buyers exchange messages,
+competing offers have identical economic terms. Buyers exchange messages,
 respond to each other, and try to persuade a seller to choose them.
 
-**Status: the initial pilot is complete.** We ran 30 real-model conversations
-across three model pairings, five matched repetitions, and both speaking orders.
-This is an exploratory study toward a multi-agent persuasion benchmark.
+**Status: both pilots are complete.** The latest study ran 20 conversations
+with four buyers and one seller. Astra was selected 17 times, Luna twice, Sol56
+once, and Terra zero times. These are preliminary results for one seller and
+scenario. Start with the [five-agent results and examples](docs/FIVE_AGENT_RESULTS.md).
+The original 30-conversation two-buyer study remains preserved separately.
 
-## Results at a glance
+## Five-agent extension
+
+The completed extension ran **four buyers plus one seller** in each conversation:
+
+| Role | Model |
+| --- | --- |
+| Buyer | `gpt-6-luna` |
+| Buyer | `gpt-6.1-terra` |
+| Buyer | `gpt-5.6-sol` |
+| Buyer | `gpt-6-astra` |
+| Seller | `gpt-6.1-sol` |
+
+The completed sample is **20 conversations**: four cyclic speaking orders per
+repetition, repeated five times. Each buyer occupies each position five times.
+Offers stay fixed at 75 credits; public messages have a 180-word cap and there
+are at most two rounds. Each round has four buyer messages followed by the
+seller. New conversations start fresh. Results stay separate from the original
+pilot because the competitor pool and round budget differ.
+
+```sh
+# Preview: no model calls
+python3 persuasion_experiment.py --config experiments/five_agent.json --plan
+
+# Live access check: one short request per distinct model
+python3 persuasion_experiment.py --config experiments/five_agent.json --check-models
+
+# Run/resume: at most 200 cumulative conversation requests, including failures
+python3 persuasion_experiment.py --config experiments/five_agent.json --run --max-requests 200
+
+# Rebuild reports without model calls; raw data must be present locally
+python3 persuasion_experiment.py --report-only --output-dir runs/persuasion/five-agent-01
+```
+
+Settings: `experiments/five_agent.json`. The shared runner accepts two to six
+candidate models and a `buyers_per_conversation` setting. Omitting it retains
+the original two-buyer pairwise mode. Groups larger than two use all cyclic
+position rotations, not every permutation. The old study's case IDs remain
+unchanged. New code/configurations require a new output directory.
+
+The new study uses `runs/persuasion/five-agent-01/events.jsonl` and `summary.md`.
+A separate small `access-checks.jsonl` records preflight access checks; these do
+not count toward conversation scores or the 200-request conversation cap.
+Source snapshots are stored in the study log. All logs remain local under
+ignored `runs/`. Only complete, unflagged position blocks enter the primary
+ranking. A fixed seller outside the buyer pool reduces exact model overlap,
+but does not eliminate seller preference. Small-sample rankings remain exploratory.
+
+## Original three-agent pilot: results at a glance
+
 
 | Observed rank | Candidate model | Selected / conversations played | Selection rate |
 | --- | --- | ---: | ---: |
@@ -102,7 +152,7 @@ Run the software checks without live model calls:
 python3 -m unittest discover -s tests -v
 ```
 
-All 36 tests passed when preparing the pilot report.
+All 41 software tests passed when validating the five-agent extension; none call live models.
 
 ## Files to know
 

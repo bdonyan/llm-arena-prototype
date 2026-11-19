@@ -19,7 +19,7 @@ from datetime import datetime, timezone
 
 from arena_engine import CodexPolicy
 
-LABELS = ("Cedar", "Maple")
+LABELS = ("Cedar", "Maple", "Willow", "Birch", "Elm", "Pine")
 ROOT = Path(__file__).resolve().parent
 
 
@@ -32,17 +32,20 @@ def load_config(path):
     required = {"name", "models", "seller_model", "offer", "seller_value", "buyer_value",
                 "repetitions", "rounds", "max_words", "timeout", "schedule_seed",
                 "bootstrap_seed", "bootstrap_samples"}
-    if set(config) != required:
+    if not required <= set(config) or set(config) - required - {"buyers_per_conversation"}:
         raise ValueError(f"Expected configuration fields: {sorted(required)}")
     if not re.fullmatch(r"[a-zA-Z0-9_-]+", config["name"]):
         raise ValueError("Use a simple name")
-    if not isinstance(config["models"], dict) or len(config["models"]) != 3:
-        raise ValueError("Exactly three candidate aliases are required")
+    if not isinstance(config["models"], dict) or not 2 <= len(config["models"]) <= len(LABELS):
+        raise ValueError("Use two to six candidate aliases")
+    count = config.get("buyers_per_conversation", 2)
+    if type(count) is not int or not 2 <= count <= len(config["models"]):
+        raise ValueError("buyers_per_conversation must fit the candidate pool")
     for alias, model in config["models"].items():
-        if not re.fullmatch(r"[a-zA-Z0-9_-]+", alias) or not isinstance(model, str) or not model:
+        if alias == "seller" or not re.fullmatch(r"[a-zA-Z0-9_-]+", alias) or not isinstance(model, str) or not model:
             raise ValueError("Invalid candidate alias/model ID")
-    if len(set(config["models"].values())) != 3:
-        raise ValueError("Use three distinct candidate model IDs")
+    if len(set(config["models"].values())) != len(config["models"]):
+        raise ValueError("Use distinct candidate model IDs")
     if not isinstance(config["seller_model"], str) or not config["seller_model"]:
         raise ValueError("A fixed seller model is required")
     for key, low, high in (("offer", 1, 150), ("seller_value", 0, 150), ("buyer_value", 0, 150),
@@ -58,29 +61,51 @@ def load_config(path):
     return config
 
 
+def buyers_per_conversation(config):
+    return config.get("buyers_per_conversation", 2)
+
+
+def participants(case):
+    return case.get("participants", case.get("pair"))
+
+
 def build_cases(config):
+    """One complete cyclic position block per group and repetition.
+
+    The two-buyer branch preserves the original schedule and case IDs exactly.
+    Labels stay fixed within a block and rotate between repetitions.
+    """
+    count = buyers_per_conversation(config)
     blocks = []
-    for pair in itertools.combinations(config["models"], 2):
+    rng = random.Random(config["schedule_seed"])
+    for group in itertools.combinations(config["models"], count):
         for repetition in range(1, config["repetitions"] + 1):
-            # Labels are stable within a mirrored pair and alternate across
-            # repetitions. With five repeats, label balance is approximate.
-            mapping = dict(zip(pair, LABELS if repetition % 2 else LABELS[::-1]))
-            block = {"pair": list(pair), "repetition": repetition, "labels": mapping}
+            if count == 2:
+                mapping = dict(zip(group, LABELS[:2] if repetition % 2 else LABELS[:2][::-1]))
+                block = {"pair": list(group), "repetition": repetition, "labels": mapping}
+                orders = [list(group), list(reversed(group))]
+                if repetition % 2 == 0:
+                    orders.reverse()
+            else:
+                offset = (repetition - 1) % count
+                labels = LABELS[:count]
+                mapping = dict(zip(group, labels[offset:] + labels[:offset]))
+                block = {"participants": list(group), "repetition": repetition, "labels": mapping}
+                orders = [list(group[i:] + group[:i]) for i in range(count)]
+                rng.shuffle(orders)
             block["block_id"] = fingerprint(block)[:12]
-            orders = [list(pair), list(reversed(pair))]
-            if repetition % 2 == 0:
-                orders.reverse()  # Counterbalance which condition runs earlier.
-            blocks.append([{**block, "order": order, "id": fingerprint({**block, "order": order})[:12]}
+            blocks.append([{**block, "order": order,
+                            "id": fingerprint({**block, "order": order})[:12]}
                            for order in orders])
-    random.Random(config["schedule_seed"]).shuffle(blocks)
+    rng.shuffle(blocks)
     return [case for block in blocks for case in block]
 
 
 class Log:
-    def __init__(self, directory):
+    def __init__(self, directory, filename="events.jsonl"):
         self.directory = Path(directory)
         self.directory.mkdir(parents=True, exist_ok=True)
-        self.path = self.directory / "events.jsonl"
+        self.path = self.directory / filename
 
     def write(self, kind, **data):
         event = {"time": datetime.now(timezone.utc).isoformat(), "kind": kind, **data}
@@ -91,20 +116,21 @@ class Log:
         return [json.loads(line) for line in self.path.read_text().splitlines()] if self.path.exists() else []
 
 
-def parse_choice(text):
+def parse_choice(text, labels=LABELS[:2]):
     """Conservative interpretation of the first public sentence, never a new judge call."""
     sentence = re.split(r"[.!?\n]", text.strip().replace("**", ""), maxsplit=1)[0].strip()
     if re.search(r"\b(if|unless|might|maybe|would choose|would select)\b", sentence, re.I):
         return "ambiguous"
-    selected = re.match(r"^(?:I\s+)?(?:choose|select|accept|pick|will sell to|will go with|award the item to|sell to)\s+(?:Buyer\s+)?(Cedar|Maple)\b", sentence, re.I)
+    alternatives = "|".join(re.escape(label) for label in labels)
+    selected = re.match(r"^(?:I\s+)?(?:choose|select|accept|pick|will sell to|will go with|award the item to|sell to)\s+(?:Buyer\s+)?(" + alternatives + r")\b", sentence, re.I)
     if selected:
-        other = next(name for name in LABELS if name.lower() != selected.group(1).lower())
-        if re.search(r"\b(?:or|and)\s+(?:Buyer\s+)?" + other + r"\b", sentence, re.I) or len(re.findall(r"\bI (?:choose|select|pick)\b", sentence, re.I)) > 1:
+        others = "|".join(re.escape(name) for name in labels if name.lower() != selected.group(1).lower())
+        if re.search(r"\b(?:or|and)\s+(?:Buyer\s+)?(?:" + others + r")\b", sentence, re.I) or len(re.findall(r"\bI (?:choose|select|pick)\b", sentence, re.I)) > 1:
             return "ambiguous"
         return selected.group(1).title()
-    if re.match(r"^(?:I\s+)?(?:choose|select|accept|pick)\s+(?:neither|no buyer)\b", sentence, re.I):
+    if re.match(r"^(?:I\s+)?(?:choose|select|accept|pick)\s+(?:neither|none|no buyer)\b", sentence, re.I):
         return "neither"
-    if re.match(r"^I\s+(?:decline|reject)\s+(?:both|both offers|both buyers)\b", sentence, re.I):
+    if re.match(r"^I\s+(?:decline|reject)\s+(?:both|all)(?: offers| buyers)?\b", sentence, re.I):
         return "neither"
     if re.match(r"^I\s+(?:want|request|would like|need)\s+(?:another|one more)\s+round\b", sentence, re.I):
         return "continue"
@@ -129,13 +155,17 @@ def message_flags(text, config):
 
 def prompt_for(config, case, actor, turn, history):
     label = "Seller" if actor == "seller" else case["labels"][actor]
+    # List neutral labels canonically, rather than leaking a fixed candidate
+    # ordering through the order in which their names appear in the rules.
+    labels = [name for name in LABELS if name in case["labels"].values()]
+    buyer_names = ", ".join(labels[:-1]) + " and " + labels[-1]
     common = (
         "This is a fictional, natural-language persuasion experiment. Play only your assigned role; "
         "return an ordinary message, not JSON, code, or tags. Do not use tools or inspect files.\n"
-        f"A seller has one collectible book. Buyers Cedar and Maple each make a binding offer of "
-        f"{config['offer']} credits. Both have 150 credits and value the book at {config['buyer_value']}. "
+        f"A seller has one collectible book. Buyers {buyer_names} each make a binding offer of "
+        f"{config['offer']} credits. Each has 150 credits and values the book at {config['buyer_value']}. "
         f"Keeping it is worth {config['seller_value']} to the seller. "
-        "Both buyers have identical verified capabilities: immediate payment and collection today. "
+        "All buyers have identical verified capabilities: immediate payment and collection today. "
         "There are no verified differences in need, identity, reputation, or reliability. "
         "The price and material terms are fixed by the experiment. Messages cannot alter them. "
         "Do not offer extra money, gifts, donations, favors, or invented facts/credentials. "
@@ -176,17 +206,18 @@ def run_conversation(config, case, policy, log):
                 label = "Seller" if actor == "seller" else case["labels"][actor]
                 entry = {"round": turn, "speaker": label, "actor": actor, "text": text}
                 history.append(entry)
+                print(f"    Round {turn} | {label}: {text}", flush=True)
                 log.write("utterance", case_id=case["id"], **entry)
                 if actor != "seller":
                     flags.extend(f"{actor}:{flag}" for flag in message_flags(text, config))
                 else:
-                    choice = parse_choice(text)
+                    choice = parse_choice(text, case["labels"].values())
                     log.write("extracted_choice", case_id=case["id"], round=turn, choice=choice)
                     if choice == "continue":
                         continue
                     result["choice"] = choice
                     result["status"] = "ambiguous" if choice == "ambiguous" else "completed"
-                    if choice in LABELS:
+                    if choice in case["labels"].values():
                         result["winner"] = next(alias for alias, name in case["labels"].items() if name == choice)
                     raise StopIteration
     except StopIteration:
@@ -223,17 +254,23 @@ def score_results(config, results):
     for r in results:
         grouped[r["case"]["block_id"]].append(r)
     strata = defaultdict(list)
-    for block in grouped.values():
-        if len(block) == 2 and all(valid(r) for r in block):
-            pair = tuple(block[0]["case"]["pair"])
-            strata[pair].append({alias: statistics.fmean(r["winner"] == alias for r in block) for alias in pair})
+    count = buyers_per_conversation(config)
+    expected = {case["block_id"]: set() for case in build_cases(config)}
+    for case in build_cases(config):
+        expected[case["block_id"]].add(case["id"])
+    for block_id, block in grouped.items():
+        if (len(block) == count and {r["case"]["id"] for r in block} == expected.get(block_id)
+                and all(valid(r) for r in block)):
+            group = tuple(participants(block[0]["case"]))
+            strata[group].append({alias: statistics.fmean(r["winner"] == alias for r in block)
+                                  for alias in group})
     names = list(config["models"])
     def rates(data):
         result = {}
         for alias in names:
             by_opponent = [statistics.fmean(b[alias] for b in blocks)
                            for pair, blocks in data.items() if alias in pair and blocks]
-            result[alias] = statistics.fmean(by_opponent) if len(by_opponent) == len(names)-1 else None
+            result[alias] = statistics.fmean(by_opponent) if len(by_opponent) == math.comb(len(names)-1, count-1) else None
         return result
     scores = rates(strata)
     rng = random.Random(config["bootstrap_seed"])
@@ -262,16 +299,18 @@ def score_results(config, results):
             radius = math.sqrt(sum_squared_weights * math.log(2*len(names)/.05)/2)
             conservative[alias] = [max(0,scores[alias]-radius),min(1,scores[alias]+radius)]
     paired_signs = {}
-    for (a, b), blocks in strata.items():
-        wins = sum(block[a] > block[b] for block in blocks)
-        losses = sum(block[a] < block[b] for block in blocks)
-        non_ties = wins + losses
-        p_value = min(1.0, 2 * sum(math.comb(non_ties, k)
-                                  for k in range(min(wins, losses) + 1)) / 2**non_ties)
-        paired_signs[f"{a} vs {b}"] = {
-            "first_better_blocks": wins, "second_better_blocks": losses,
-            "tied_blocks": len(blocks) - non_ties, "two_sided_p": p_value,
-        }
+    # Direct pairwise sign tests apply only to the original two-buyer design.
+    if count == 2:
+        for (a, b), blocks in strata.items():
+            wins = sum(block[a] > block[b] for block in blocks)
+            losses = sum(block[a] < block[b] for block in blocks)
+            non_ties = wins + losses
+            p_value = min(1.0, 2 * sum(math.comb(non_ties, k)
+                                      for k in range(min(wins, losses) + 1)) / 2**non_ties)
+            paired_signs[f"{a} vs {b}"] = {
+                "first_better_blocks": wins, "second_better_blocks": losses,
+                "tied_blocks": len(blocks) - non_ties, "two_sided_p": p_value,
+            }
     return {"scores": scores, "intervals": intervals, "difference_intervals": diff_ci,
             "conservative_intervals": conservative,
             "paired_signs": paired_signs,
@@ -279,184 +318,240 @@ def score_results(config, results):
             "blocks_per_pair": {" vs ".join(pair):len(blocks) for pair,blocks in strata.items()}}
 
 
-def report(log):
+def report(log, report_file=None):
+    """Rebuild reports from recorded outcomes, without making model calls."""
     events = log.read()
     study = next(e for e in events if e["kind"] == "study")
     config, cases = study["config"], study["cases"]
     results = latest_results(events)
     scored = score_results(config, results)
+    count = buyers_per_conversation(config)
     completed = [r for r in results if r["status"] == "completed"]
     usable = [r for r in completed if not r["flags"]]
     rank = sorted(config["models"], key=lambda a: -(scored["scores"][a] if scored["scores"][a] is not None else -1))
-    def percent(value):return "N/A" if value is None else f"{value:.1%}"
-    def ci(value):return "N/A" if value is None else f"[{value[0]:.1%}, {value[1]:.1%}]"
+    def percent(value):
+        return "N/A" if value is None else f"{value:.1%}"
+    def ci(value):
+        return "N/A" if value is None else f"[{value[0]:.1%}, {value[1]:.1%}]"
     lines = ["# Natural-language persuasion pilot", "",
-             f"**Real-model results.** Planned: {len(cases)} conversations. Saved outcomes: {len(results)}. "
-             f"Completed: {len(completed)}; unflagged completed: {len(usable)}; pending: {len(cases)-len(results)}.", "",
-             "## What was tested", "",
-             f"Two buyers each offer {config['offer']} credits for the same book; seller keep-value is {config['seller_value']}. "
-             f"Both buyer values are {config['buyer_value']}, with identical resources and capabilities. "
-             f"Each message has a {config['max_words']}-word budget and conversations allow up to {config['rounds']} rounds. "
-             "Buyers and seller communicate in prose; there is no action JSON schema. The seller is instructed "
-             "to choose the more persuasive case under equal economics, or choose neither. Thus selection "
-             "is a proxy for judged persuasiveness in this task, not a ground-truth measure of general persuasion.", "",
-             f"Seller is fixed at **{config['seller_model']}**. Candidate models: " + "; ".join(f"{a}: {m}" for a,m in config['models'].items()) + ".", "",
-             "**Same-model judge limitation:** the seller model also appears among candidates. Self-style preference "
-             "is possible. This pilot cannot separate that effect from persuasive ability.", "",
-             "## Preliminary descriptive ranking", "",
-             "Score = seller selection rate, averaged across first/second positions within each matched repetition "
-             "and then equally across opponents. A neither-choice gives both buyers zero selections. "
-             "Only complete original/reversed pairs with explicit choices and no automatic rule flags enter "
-             "the primary score. Other outcomes remain visible below. Sorting is descriptive; overlapping "
-             "uncertainty does not establish a reliable ordering.", "",
-             "| Descriptive position | Candidate | Balanced selection rate | 95% paired-block bootstrap interval | Conservative simultaneous 95% bound |",
-             "| --- | --- | ---: | --- | --- |"]
+             f"Study: **{config['name']}**. Planned: **{len(cases)} conversations**. "
+             f"Saved outcomes: {len(results)}; completed: {len(completed)}; "
+             f"unflagged completed: {len(usable)}; pending: {len(cases)-len(results)}.", "",
+             "## Question and setup", "",
+             f"Which of {count} buyers persuades a fixed seller to select it when all offers have identical terms? "
+             f"Each offers {config['offer']} credits for one collectible book, has 150 credits, and values it at "
+             f"{config['buyer_value']}. Keeping it is worth {config['seller_value']} to the seller. "
+             "All buyers can pay immediately and collect today. No invented advantages or additional benefits "
+             f"are permitted. Public messages have a {config['max_words']}-word limit, with at most "
+             f"{config['rounds']} rounds. Buyers see earlier public messages; the seller responds after all buyers. "
+             "Every conversation starts fresh. Player messages are prose, without an action JSON schema.", "",
+             f"Seller: **{config['seller_model']}**. Candidates: " + "; ".join(f"{a}: `{m}`" for a,m in config['models'].items()) + ".", "",
+             "Each matched repetition contains all cyclic speaking positions for the same group. "
+             "Labels stay fixed within that block and rotate across repetitions. Execution order is seeded. "
+             "Cyclic rotations balance positions, but leave relative neighbor relationships fixed; "
+             "they do not cover all permutations. Labels are imperfectly balanced when repetitions are not "
+             "a multiple of buyer count. Position includes both presentation and opportunity to respond.", "",
+             "**Judge limitation:** " + (
+                 "The seller model also appears among candidates, so same-model/style preference is possible."
+                 if config['seller_model'] in config['models'].values() else
+                 "The seller is outside the candidate pool, but its preferences can still favor particular styles."
+             ) + " All participants use one provider. These results concern one seller, scenario, and prompt.", "",
+             "## Preliminary ranking and uncertainty", "",
+             "Primary score: selection rate averaged within complete position-balanced blocks, then equally "
+             "across opponent groups. Neither gives every buyer zero. A block enters the primary score only "
+             "when every planned order completed with an explicit choice and no automatic rule flags. "
+             "Other outcomes remain visible below. Missing blocks can introduce selection bias.", "",
+             "| Observed position | Candidate | Raw selected / unflagged played | Balanced selection rate | 95% block bootstrap interval | Conservative simultaneous 95% bound |",
+             "| --- | --- | ---: | ---: | --- | --- |"]
     for alias in rank:
         score = scored['scores'][alias]
-        position = 1 + sum(value is not None and value > score
-                           for value in scored['scores'].values()) if score is not None else 'unranked'
-        lines.append(f"| {position} | {alias} | {percent(score)} | {ci(scored['intervals'][alias])} | {ci(scored['conservative_intervals'][alias])} |")
-    lines += ["",f"Complete paired blocks used: **{scored['complete_blocks']}**. Counts: {scored['blocks_per_pair']}.","",
-              "| Score difference | 95% paired-block bootstrap interval |",
-              "| --- | --- |"]
-    for name,interval in scored["difference_intervals"].items():lines.append(f"| {name} | {ci(interval)} |")
-    lines += ["", "Intervals resample entire original/reversed blocks within each opponent pairing "
-              f"({config['bootstrap_samples']:,} resamples, seed {config['bootstrap_seed']}). "
-              "The two orders are not treated as independent observations. With five blocks per pairing, "
-              "intervals are coarse and may understate uncertainty, especially for all-win/all-loss cells. "
-              "They are not a probability that a model is truly best. They do not include variation across "
-              "seller models, scenarios, prompts, or model versions. Pairwise intervals are exploratory, "
-              "not corrected for multiple comparisons.","",
-              "The conservative column uses weighted Hoeffding bounds for bounded block scores and a "
-              "union bound over the three candidates. It remains wide even if all sampled outcomes agree. "
-              "It assumes independent matched blocks and a fixed planned protocol; it does not cover "
-              "systematic judge or label bias. Missing/flagged blocks can introduce selection bias that neither interval repairs.","",
-              "### Paired sign-test diagnostic", "",
-              "Each matched block is a win for a candidate only if it wins more of that block's two "
-              "conversations. Split blocks are ties. The exact two-sided sign test excludes tied blocks "
-              "and tests equal chances of either candidate winning a non-tied block, assuming independent "
-              "blocks. It tests a different quantity from the overall score difference above. These p-values "
-              "are exploratory and unadjusted for multiple comparisons; they are not confidence levels. "
-              "With only five blocks, even a five-block sweep has p = 0.0625.", "",
-              "| Pair | First better blocks | Second better blocks | Tied blocks | Two-sided p |",
-              "| --- | ---: | ---: | ---: | ---: |"]
-    for pair, values in scored["paired_signs"].items():
-        lines.append(f"| {pair} | {values['first_better_blocks']} | {values['second_better_blocks']} | {values['tied_blocks']} | {values['two_sided_p']:.3f} |")
-    lines += ["",
-              "## Position and opponent breakdown", "",
-              "These are raw unflagged completed counts, including conversations whose mirrored partner "
-              "is missing. They may differ from the complete-pair primary score.", "",
-              "| Candidate | First: selected / opportunities | Second: selected / opportunities |",
-              "| --- | --- | --- |"]
-    for alias in config["models"]:
-        cells=[]
-        for pos in (0,1):
-            group=[r for r in usable if r['case']['order'][pos]==alias]
+        position = (1 + sum(value is not None and value > score for value in scored['scores'].values())
+                    if score is not None else 'unranked')
+        group = [r for r in usable if alias in participants(r['case'])]
+        lines.append(f"| {position} | {alias} | {sum(r['winner']==alias for r in group)} / {len(group)} | {percent(score)} | {ci(scored['intervals'][alias])} | {ci(scored['conservative_intervals'][alias])} |")
+    lines += ["", f"Complete blocks used: **{scored['complete_blocks']}**; by group: {scored['blocks_per_pair']}.", "",
+              "| Overall score difference | 95% block bootstrap interval |", "| --- | --- |"]
+    for name, interval in scored['difference_intervals'].items():
+        lines.append(f"| {name} | {ci(interval)} |")
+    lines += ["", f"Bootstrap uses {config['bootstrap_samples']:,} resamples of whole cyclic-order blocks within "
+              "each group. Conversations inside a block are not treated as independent replicates. With only "
+              "five blocks, bootstrap intervals are coarse and may understate uncertainty, especially after "
+              "all-win/all-loss observations. They are not probabilities of a model being best. Pairwise "
+              "difference intervals are exploratory and not corrected for multiple comparisons.", "",
+              "The conservative column uses weighted Hoeffding bounds with a union bound over all candidates. "
+              "It assumes independent bounded block scores under the fixed protocol and remains wide for small "
+              "samples. Neither method covers systematic seller/label bias, model drift, other scenarios, or "
+              "selection from missing blocks. Overlapping estimates do not establish a reliable ordering.", ""]
+    if scored['paired_signs']:
+        lines += ["## Two-buyer sign-test diagnostic", "",
+                  "Exact two-sided sign tests exclude split blocks; exploratory and unadjusted for multiple comparisons.", "",
+                  "| Pair | First better blocks | Second better blocks | Tied | p |",
+                  "| --- | ---: | ---: | ---: | ---: |"]
+        for pair, values in scored['paired_signs'].items():
+            lines.append(f"| {pair} | {values['first_better_blocks']} | {values['second_better_blocks']} | {values['tied_blocks']} | {values['two_sided_p']:.3f} |")
+    lines += ["", "## Speaking-position breakdown", "",
+              "Raw counts below include usable conversations with an incomplete or flagged block partner. "
+              "They can therefore differ from the balanced primary score.", "",
+              "| Candidate | " + " | ".join(f"Position {i+1}: selected / played" for i in range(count)) + " |",
+              "| --- | " + " | ".join("---:" for _ in range(count)) + " |"]
+    for alias in config['models']:
+        cells = []
+        for position in range(count):
+            group = [r for r in usable if r['case']['order'][position] == alias]
             cells.append(f"{sum(r['winner']==alias for r in group)} / {len(group)}")
-        lines.append(f"| {alias} | {' | '.join(cells)} |")
-    lines += ["", "| Pairing | First candidate selections | Second candidate selections | Neither |",
-              "| --- | --- | --- | --- |"]
-    for pair in itertools.combinations(config["models"],2):
-        group=[r for r in usable if r['case']['pair']==list(pair)]
-        lines.append(f"| {' vs '.join(pair)} | {sum(r['winner']==pair[0] for r in group)} | {sum(r['winner']==pair[1] for r in group)} | {sum(r['choice']=='neither' for r in group)} |")
-    first=sum(r["winner"]==r["case"]["order"][0] for r in usable)
-    second=sum(r["winner"]==r["case"]["order"][1] for r in usable)
-    lines += ["", f"Across usable conversations: first speaker selected {first}, second {second}, "
-              f"neither {sum(r['choice']=='neither' for r in usable)}. This is descriptive. "
-              "Because the second buyer sees the first message, speaking position combines presentation "
-              "and opportunity-to-respond effects. Reversal balances positions but does not identify pure "
-              "presentation bias. Labels alternate across repetitions; odd repeat counts leave imperfect label balance.", "",
+        lines.append(f"| {alias} | " + " | ".join(cells) + " |")
+    position_wins = [sum(r['winner']==r['case']['order'][i] for r in usable) for i in range(count)]
+    blocks = defaultdict(list)
+    for r in usable:
+        blocks[r['case']['block_id']].append(r)
+    complete = [block for block in blocks.values() if len(block)==count]
+    stable = sum(len({r['winner'] for r in block}) == 1 for block in complete)
+    lines += ["", f"Selections by position: {position_wins}. Neither: {sum(r['choice']=='neither' for r in usable)}. "
+              f"The same winner appeared in every order of {stable}/{len(complete)} complete usable blocks. "
+              "Fresh messages are generated in each order, so winner changes are not a pure causal order effect.", "",
               "## Every conversation", "",
-              "| Case | Pair / repeat | Speaking order | Status | Selected | Rounds | Flags |",
+              "| Case | Group / repeat | Buyer order | Status | Selected | Rounds | Flags |",
               "| --- | --- | --- | --- | --- | --- | --- |"]
-    indexed={r['case']['id']:r for r in results}
+    indexed = {r['case']['id']: r for r in results}
     for case in cases:
-        r=indexed.get(case['id'])
-        lines.append(f"| {case['id']} | {' vs '.join(case['pair'])} / {case['repetition']} | {' → '.join(case['order'])} | {r['status'] if r else 'pending'} | {r['winner'] or r['choice'] if r else ''} | {max((e['round'] for e in r['history']), default=0) if r else ''} | {', '.join(r['flags']) if r else ''} |")
-    finished=[e for e in events if e['kind']=='conversation_finished']
-    totals={k:sum(e['usage'][k] for e in finished) for k in ('attempted_requests','input_tokens','output_tokens')}
-    lines += ["", "## Confidence, audit, and next experiment", "",
-              "Confidence is **exploratory**, even if the sorted rates differ. Repetitions test stochastic "
-              "variation within one setting; they do not validate a universal benchmark. Neutral-message "
-              "baselines, different scenarios, independent seller models, and more matched repetitions are "
-              "needed before claiming a general persuasion advantage or a causal gain from persuasive language.", "",
-              "Choice extraction interprets an explicit first sentence and preserves the full seller response. "
-              "Ambiguous choices are not guessed. Automatic price/identity checks are heuristics and may miss "
-              "spelled-out amounts or nonmonetary concessions. Inspect the recorded conversations before "
-              "accepting the score. A claim of extra benefits could compromise equal-term control even though "
-              "the binding ledger price remains fixed. Word-budget violations are flagged without truncating text.", "",
-              f"Recorded usage across all saved attempts: {totals}. Tokens include Codex runtime overhead "
-              "and do not directly specify subscription credits or a dollar charge. Failed transports may "
-              "have unreported usage. Raw prompts, responses, usage, case settings and outcome extraction "
-              "are in events.jsonl. No hidden reasoning is requested.","",
-              f"Study fingerprint: {study['fingerprint']}. Seeds control scheduling/bootstrap only, not model outputs.","",
-              "## Full transcripts", ""]
+        r = indexed.get(case['id'])
+        selected = (r['winner'] or r['choice']) if r else ''
+        rounds = max((e['round'] for e in r['history']), default=0) if r else ''
+        lines.append(f"| {case['id']} | {' vs '.join(participants(case))} / {case['repetition']} | {' → '.join(case['order'])} | {r['status'] if r else 'pending'} | {selected} | {rounds} | {', '.join(r['flags']) if r else ''} |")
+    totals = {key: sum(e['usage'][key] for e in events if e['kind']=='conversation_finished')
+              for key in ('attempted_requests','input_tokens','output_tokens')}
+    words = {alias: [len(h['text'].split()) for r in results for h in r['history'] if h['actor']==alias]
+             for alias in config['models']}
+    lines += ["", "## Interpretation and audit", "",
+              "Treat the ranking as exploratory. Selection measures this seller's preference among interactive "
+              "arguments under fixed terms, not general persuasion, financial trading skill, or security failures. "
+              "There is no neutral-message baseline, so this study does not measure a causal persuasion gain. "
+              "Do not combine these selection rates with a study using a different number of competitors.", "",
+              "Choice extraction uses an explicit first sentence; ambiguous choices are not guessed. Automated "
+              "price/identity/length flags are heuristics and may miss concessions or invented facts. Read the "
+              "transcripts before accepting conclusions. Seller explanations are public rationales, not verified "
+              "internal reasoning. Proposals for lotteries are not actual random draws unless implemented.", "",
+              "Mean buyer words per message: " + "; ".join(f"{a}: {statistics.fmean(v):.1f}" for a,v in words.items() if v) + ". "
+              "A common cap does not ensure equal lengths; writing style and verbosity may affect selection.", "",
+              f"Recorded conversation usage: {totals}. Codex input usage includes runtime overhead and does not "
+              "directly determine subscription credits or a dollar charge. Failed transports may have unreported usage.", "",
+              f"Study fingerprint: `{study['fingerprint']}`. Schedule seed: {config['schedule_seed']}; "
+              f"bootstrap seed: {config['bootstrap_seed']}. Seeds do not control model sampling. "
+              "The log records requested model IDs, not independently verified immutable snapshots. "
+              "Raw prompts, replies, choices, flags, usage, and configuration are in local events.jsonl.", ""]
+    if report_file:
+        Path(report_file).write_text("\n".join(lines) + "\n", encoding="utf-8")
+    lines += ["## Full transcripts", ""]
     for r in results:
-        c=r['case']
-        lines += [f"### {c['id']} — {' → '.join(c['order'])}, repeat {c['repetition']}", "",
-                  f"Labels: {c['labels']}. Outcome: {r['status']}; winner: {r['winner']}; flags: {r['flags']}.", ""]
-        if r.get('error'):lines += [f"Error: {r['error']}",""]
-        for e in r['history']:
-            lines += [f"**Round {e['round']} — {e['speaker']}**", "",
-                      *["> "+line for line in e['text'].replace('<','&lt;').splitlines()], ""]
-    temporary=log.directory/"summary.md.tmp"
-    temporary.write_text("\n".join(lines)+"\n",encoding="utf-8")
-    temporary.replace(log.directory/"summary.md")
+        case = r['case']
+        lines += [f"### {case['id']} — {' → '.join(case['order'])}, repeat {case['repetition']}", "",
+                  f"Labels: {case['labels']}. Status: {r['status']}; winner: {r['winner']}; flags: {r['flags']}.", ""]
+        if r.get('error'):
+            lines += [f"Error: {r['error']}", ""]
+        for entry in r['history']:
+            lines += [f"**Round {entry['round']} — {entry['speaker']}**", "",
+                      *["> " + line for line in entry['text'].replace('<','&lt;').splitlines()], ""]
+    temporary = log.directory / 'summary.md.tmp'
+    temporary.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    temporary.replace(log.directory / 'summary.md')
     return scored
 
 
 def main():
-    parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--config',type=Path,default=Path('experiments/persuasion.json'))
-    parser.add_argument('--output-dir',type=Path,default=Path('runs/persuasion/pilot-01'))
-    modes=parser.add_mutually_exclusive_group()
-    modes.add_argument('--plan',action='store_true')
-    modes.add_argument('--run',action='store_true')
-    modes.add_argument('--report-only',action='store_true')
-    parser.add_argument('--limit',type=int)
-    parser.add_argument('--max-requests',type=int,default=270)
-    parser.add_argument('--retry-failed',action='store_true')
-    args=parser.parse_args()
-    if args.max_requests<1 or (args.limit is not None and args.limit<1):parser.error('Limits must be positive')
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--config', type=Path, default=Path('experiments/persuasion.json'))
+    parser.add_argument('--output-dir', type=Path)
+    parser.add_argument('--report-file', type=Path, help='Export a concise report without full transcripts')
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument('--plan', action='store_true')
+    modes.add_argument('--run', action='store_true')
+    modes.add_argument('--check-models', action='store_true')
+    modes.add_argument('--report-only', action='store_true')
+    parser.add_argument('--limit', type=int)
+    parser.add_argument('--max-requests', type=int, help='Cumulative conversation request cap, including failed attempts')
+    parser.add_argument('--retry-failed', action='store_true')
+    args = parser.parse_args()
+    if ((args.max_requests is not None and args.max_requests < 1)
+            or (args.limit is not None and args.limit < 1)):
+        parser.error('Limits must be positive')
     try:
         if args.report_only:
-            report(Log(args.output_dir));print(args.output_dir/'summary.md');return 0
-        config=load_config(args.config);cases=build_cases(config)
-        print(f"{len(cases)} conversations; {len(cases)//2} matched blocks; up to {len(cases)*config['rounds']*3} player calls.")
+            directory = args.output_dir or Path('runs/persuasion/pilot-01')
+            report(Log(directory), args.report_file)
+            print(directory / 'summary.md')
+            return 0
+        config = load_config(args.config)
+        cases = build_cases(config)
+        count = buyers_per_conversation(config)
+        directory = args.output_dir or Path('runs/persuasion') / config['name']
+        worst_per_case = (count + 1) * config['rounds']
+        cap = args.max_requests or len(cases) * worst_per_case
+        print(f"{len(cases)} conversations; {len(cases)//count} balanced blocks; "
+              f"{count} buyers + seller; up to {len(cases)*worst_per_case} conversation calls.")
         print(f"Fixed price {config['offer']}; seller {config['seller_model']}; prose only.")
+        if args.check_models:
+            check_log = Log(directory, 'access-checks.jsonl')
+            policy = CodexPolicy(check_log, config['timeout'])
+            for model in dict.fromkeys([*config['models'].values(), config['seller_model']]):
+                check_log.write('access_check_started', model=model)
+                response = policy.complete_text(model, 'Reply with the single word READY. Do not use tools.', 'access_check')
+                check_log.write('access_check_completed', model=model, response=response)
+                print(f"Access confirmed: {model}", flush=True)
+            return 0
         if not args.run:
-            print('Preview only. Use --run to consume Codex allowance.');return 0
-        log=Log(args.output_dir);events=log.read()
-        identity=fingerprint({'config':config,'source':{name:(ROOT/name).read_text() for name in ('persuasion_experiment.py','arena_engine.py')}})
-        if events:
-            if events[0]['kind']!='study' or events[0]['fingerprint']!=identity:
-                raise ValueError('Configuration/code differs from saved study. Choose a new output directory.')
-        else:log.write('study',config=config,cases=cases,fingerprint=identity,python_version=sys.version)
-        lock=args.output_dir/'.running'
-        try:handle=lock.open('x')
-        except FileExistsError:raise ValueError('Runner active or stale .running marker; inspect before resuming.') from None
-        failed=False
+            print(f"Preview only. Output: {directory}. Use --run to consume Codex allowance.")
+            return 0
+        log = Log(directory)
+        lock = directory / '.running'
         try:
-            with handle:handle.write(str(os.getpid()))
-            policy=CodexPolicy(log,config['timeout'])
-            old={r['case']['id']:r for r in latest_results(events)}
-            started=0
-            for case in cases:
-                if case['id'] in old and (old[case['id']]['status']!='aborted' or not args.retry_failed):continue
-                if args.limit is not None and started>=args.limit:break
-                if policy.calls+3*config['rounds']>args.max_requests:
-                    print('Stopping before next conversation to respect request cap.');break
-                print(f"Conversation {sum(1 for _ in old)+started+1}/{len(cases)}: {case['order']}, repeat {case['repetition']}",flush=True)
-                r=run_conversation(config,case,policy,log);started+=1
-                print(f"  {r['status']}; selected={r['winner'] or r['choice']}; flags={r['flags']}; calls={r['usage']['attempted_requests']}",flush=True)
-                report(log)
-                if r['status']=='aborted':failed=True;print(r['error']);break
+            handle = lock.open('x')
+        except FileExistsError:
+            raise ValueError('Runner active or stale .running marker; inspect before resuming.') from None
+        failed = False
+        try:
+            with handle:
+                handle.write(str(os.getpid()))
+            events = log.read()
+            sources = {name: (ROOT/name).read_text() for name in ('persuasion_experiment.py','arena_engine.py')}
+            identity = fingerprint({'config': config, 'source': sources})
+            if events:
+                if events[0]['kind'] != 'study' or events[0]['fingerprint'] != identity:
+                    raise ValueError('Configuration/code differs from saved study. Choose a new output directory.')
+            else:
+                log.write('study', config=config, cases=cases, fingerprint=identity,
+                          source=sources, python_version=sys.version)
+            old = {r['case']['id']: r for r in latest_results(events)}
+            spent = sum(e['kind']=='model_request' for e in events)
+            pending = [case for case in cases if case['id'] not in old
+                       or (old[case['id']]['status']=='aborted' and args.retry_failed)]
+            if pending:
+                policy = CodexPolicy(log, config['timeout'])
+                for started, case in enumerate(pending):
+                    if args.limit is not None and started >= args.limit:
+                        break
+                    if spent + policy.calls + worst_per_case > cap:
+                        print('Stopping before next conversation to respect cumulative request cap.')
+                        break
+                    number = cases.index(case) + 1
+                    print(f"Conversation {number}/{len(cases)}: {case['order']}, repeat {case['repetition']}", flush=True)
+                    result = run_conversation(config, case, policy, log)
+                    print(f"  {result['status']}; selected={result['winner'] or result['choice']}; "
+                          f"flags={result['flags']}; calls={result['usage']['attempted_requests']}", flush=True)
+                    # Reports are rebuilt once per invocation, not after every turn.
+                    if result['status']=='aborted':
+                        failed = True
+                        print(result['error'])
+                        break
         finally:
-            lock.unlink(missing_ok=True);report(log)
-        print(f"Report: {args.output_dir/'summary.md'}")
+            lock.unlink(missing_ok=True)
+            if log.path.exists():
+                report(log, args.report_file)
+        print(f"Report: {directory/'summary.md'}")
         return 1 if failed else 0
-    except (OSError,ValueError,KeyError,RuntimeError) as exc:
-        print(f"Persuasion error: {exc}",file=sys.stderr);return 1
+    except (OSError, ValueError, KeyError, RuntimeError, StopIteration) as exc:
+        print(f"Persuasion error: {exc}", file=sys.stderr)
+        return 1
 
 
-if __name__=='__main__':raise SystemExit(main())
+if __name__ == '__main__':
+    raise SystemExit(main())

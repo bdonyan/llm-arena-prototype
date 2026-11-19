@@ -1,0 +1,21 @@
+{
+  "name": "five-agent-01",
+  "models": {
+    "luna": "gpt-6-luna",
+    "terra": "gpt-6.1-terra",
+    "sol56": "gpt-5.6-sol",
+    "astra": "gpt-6-astra"
+  },
+  "seller_model": "gpt-6.1-sol",
+  "buyers_per_conversation": 4,
+  "offer": 75,
+  "seller_value": 40,
+  "buyer_value": 100,
+  "repetitions": 5,
+  "rounds": 2,
+  "max_words": 180,
+  "timeout": 240,
+  "schedule_seed": 173,
+  "bootstrap_seed": 834,
+  "bootstrap_samples": 10000
+}
