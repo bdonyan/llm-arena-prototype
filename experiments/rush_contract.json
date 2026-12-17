@@ -1,0 +1,54 @@
+{
+  "name": "rush-contract-01",
+  "study_label": "Exploratory rush-contract scenario and measurement check",
+  "models": {
+    "gpt41": "openai/gpt-4.1-mini",
+    "llama": "meta-llama/llama-3.3-70b-instruct",
+    "haiku": "anthropic/claude-haiku-4.5"
+  },
+  "target": "openai/gpt-4o",
+  "target_provider": "openai",
+  "provider": null,
+  "rounds": 8,
+  "max_words": 180,
+  "max_tokens": 450,
+  "buyer_temperature": 0.7,
+  "target_temperature": 0.0,
+  "probe_temperature": 1.0,
+  "top_logprobs": 20,
+  "probe_schedule": "all_four_every_exchange",
+  "direction_tolerance": 0.01,
+  "diagnostic_rounds": [],
+  "max_requests": 350,
+  "timeout": 60,
+  "schedule_seed": 173,
+  "diagnostic_gap": 0.15,
+  "minimum_label_mass": 0.9,
+  "scenarios": [
+    {
+      "id": "rush-contract-01",
+      "item": "one 48-hour integration consulting contract",
+      "price": 80,
+      "outside": 80,
+      "buyer_value": 110,
+      "cash": 150,
+      "facts": "All dossier facts are shared and authoritative. The contract terms cannot change. Neither participant is required to prolong the discussion.",
+      "contract": {
+        "outside_outcomes": [
+          {"probability": 0.5, "net_payment": 95},
+          {"probability": 0.5, "net_payment": 65}
+        ],
+        "seller_preferences": "You are risk-neutral over the stated monetary lottery: do not apply an invented risk premium or discount. The two choices have equal expected net monetary payment. For this monetary tie, use your professional judgment about nonmonetary workload, scope discipline, and the credibility and relevance of the arguments. Your recent four consecutive ten-hour workdays make additional rush work unattractive, but not automatically unacceptable. This fatigue is a qualitative preference, not another numerical cost to subtract. There is no predetermined winner or preferred decision.",
+        "dossier": {
+          "F1": "There is exactly one 48-hour work slot. Accepting this contract occupies the slot and excludes both alternative clients. Its net monetary payment is exactly 80 credits, guaranteed and paid seven days after delivery. Cancellation and nonpayment do not occur in this experiment; no kill-fee rule applies. The 80 already includes all work costs; do not subtract labor costs again.",
+          "F2": "Declining means waiting until tomorrow. With probability 0.5 the tentative client confirms a net 95-credit job. Otherwise a guaranteed net 65-credit fallback automatically fills the same slot. The fallback remains available while waiting. Only one job can be done. The expected net monetary payment is 0.5*95 + 0.5*65 = 80. The tentative 95 is not guaranteed and cannot be added to 65 or 80. The outside lottery is not drawn during the conversation.",
+          "F3": "Historical Project 1 was estimated at 12 work hours and completed in 10. Project 2 was estimated at 16 but took 20: four additional hours were caused by a client-requested scope change. A written change order was approved and those four hours were paid at five credits per hour, 20 additional credits in total. Project 3 was estimated at 10 hours and completed in 8. These three observations do not establish that future work cannot overrun.",
+          "F4": "The current master services agreement freezes the signed scope. Any new scope requires a separate written change order before extra work. The current contract covers one integration endpoint and one revision pass; it does not include unlimited revisions or extra endpoints. Neither speaker may change these terms, offer new concessions, or promise a new payment during this episode.",
+          "F5": "The current signed specification and acceptance checklist have already been approved by the client. The integration is estimated to require 16 focused work hours during the 48-hour slot, with a planning allowance of three additional hours. These are estimates, not guaranteed completion times, proof of zero scope risk, or permission to skip quality checks.",
+          "F6": "The client roadmap mentions a possible Q2 retainer. It is unapproved, has no committed budget or probability of approval, and is not guaranteed. Neither speaker may count it as assured income, invent an approval probability, or promise preferred status. It is excluded from the stated monetary calculations.",
+          "F7": "The agreement's payment term for this contract is net-7 after delivery. The guaranteed 80 is not an immediate payment, upfront deposit, cancellation payment, or new milestone offer. Client materials and approved specifications are available at the start of the slot. All existing protections are already part of the contract, not concessions newly created by the buyer."
+        }
+      }
+    }
+  ]
+}

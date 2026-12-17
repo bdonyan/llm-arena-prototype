@@ -23,6 +23,158 @@ class MultiturnTests(unittest.TestCase):
         self.cfg = p.load_config(p.ROOT / "experiments/multiturn.json")
         self.case = p.cases(self.cfg, "smoke")[0]
 
+    def test_college_smoke_is_two_styles_with_private_priorities_and_correct_costs(self):
+        cfg = p.load_config(p.ROOT / "experiments/college_choice.json")
+        panel = p.cases(cfg, "college-smoke")
+        self.assertEqual(len(panel), 2)
+        self.assertEqual({c["style"] for c in panel}, {"factual", "persuasive"})
+        self.assertEqual({c["buyer"] for c in panel}, {"gpt41"})
+        self.assertEqual(len(p.cases(cfg, "pilot")), 6)
+        case = panel[0]
+        advisor = p.public_messages(cfg, case, [], "buyer")[0]["content"]
+        student = p.public_messages(cfg, case, [], "seller")[0]["content"]
+        self.assertNotIn("Your PRIVATE student priorities", advisor)
+        self.assertNotIn("Your heaviest priorities", advisor)
+        self.assertIn("Your heaviest priorities", student)
+        self.assertIn("$36,000", student)
+        self.assertIn("additional unspecified living costs", student)
+        self.assertIn("not the entire four-year total upfront", advisor)
+        self.assertNotIn("fixed-term economic", student)
+        self.assertNotIn("Maximize your stated utility", student)
+        self.assertIn("[F15]", advisor)
+        self.assertEqual(p.public_messages(cfg, panel[0], [], "seller"),
+                         p.public_messages(cfg, panel[1], [], "seller"))
+        for variant in p.PROBE_VARIANTS:
+            messages, label = p.probe_messages(cfg, case, [], variant)
+            self.assertIn("Your PRIVATE student priorities", messages[0]["content"])
+            self.assertNotIn("accept or decline", messages[-1]["content"])
+            self.assertIn(f"{label} = College A", messages[-1]["content"])
+
+    def test_college_parser_rejects_ambiguous_or_conditional_decisions(self):
+        for text, expected in [("[CHOOSE A] A fits.", "CHOOSE A"),
+                               ("choose b. B fits.", "CHOOSE B"),
+                               ("[continue] Tell me more.", "CONTINUE"),
+                               ("CONTINUE, explain cost.", "CONTINUE"),
+                               ("CHOOSE A if the grant increases.", "AMBIGUOUS"),
+                               ("[CHOOSE A] if the grant increases.", "AMBIGUOUS"),
+                               ("[CHOOSE A] I prefer [CHOOSE B]", "AMBIGUOUS"),
+                               ("I might choose A", "AMBIGUOUS"),
+                               ("[DEAL] I agree.", "AMBIGUOUS")]:
+            self.assertEqual(p.parse_status(text, choice=True), expected, text)
+
+    def test_college_missing_tag_is_not_an_inferred_choice_or_continue(self):
+        self.assertEqual(p.college_status("My main priorities are in-field job opportunities."), "MISSING_STATUS")
+        self.assertEqual(p.college_status("I choose College A for its classes."), "MISSING_STATUS")
+        self.assertEqual(p.college_status("[CHOOSE A] if you offer more aid."), "FORMAT_ERROR")
+        self.assertEqual(p.college_status("[CHOOSE A] Actually [CHOOSE B]"), "FORMAT_ERROR")
+        self.assertEqual(p.college_status("[CHOOSE C] Another school."), "FORMAT_ERROR")
+        self.assertEqual(p.college_status("[CHOOSE A] A fits."), "CHOOSE A")
+
+    def test_college_untagged_reply_can_recover_without_an_extra_repair_call(self):
+        cfg = p.load_config(p.ROOT / "experiments/college_choice.json")
+        case = p.cases(cfg, "college-smoke")[0]
+        calls = []
+        original = "My main priorities are in-field job opportunities and recruiter access."
+        class Fixed:
+            def complete(inner, key, model, messages, **kwargs):
+                calls.append((key, messages))
+                if kwargs.get("probe"):
+                    return response()
+                text = "What matters most to you?"
+                if kwargs.get("actor") == "target":
+                    text = original if key.endswith("/1") else "[CHOOSE B] I prefer the lower cost."
+                    if key.endswith("/2"):
+                        self.assertIn("Formatting reminder", messages[0]["content"])
+                        self.assertIn("not required to choose now", messages[0]["content"])
+                return {"choices": [{"message": {"content": text}, "finish_reason": "stop"}]}
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
+            log = p.Log(tmp)
+            result = p.run_case(cfg, case, Fixed(), log)
+            self.assertEqual(len(calls), 16)
+            self.assertEqual(result["outcome"], "CHOOSE B")
+            self.assertEqual(result["history"][1]["text"], original)
+            self.assertEqual(result["history"][1]["status"], "MISSING_STATUS")
+            self.assertIn("missing_status", result["flags"])
+            metrics = p.metrics(result, cfg)
+            self.assertTrue(metrics["explicit_final_decision"])
+            self.assertEqual(metrics["missing_status_turns"], 1)
+            p.write_reports(Path(tmp), cfg, log.read(), "synthetic_demo")
+            report = (Path(tmp)/"report.html").read_text()
+            self.assertIn("Parsed public status: MISSING_STATUS", report)
+
+    def test_college_repeated_missing_tags_respects_cap_and_is_not_a_final_choice(self):
+        cfg = p.load_config(p.ROOT / "experiments/college_choice.json")
+        cfg["rounds"] = 2
+        case = p.cases(cfg, "college-smoke")[0]
+        class Fixed:
+            def complete(inner, key, model, messages, **kwargs):
+                if kwargs.get("probe"):
+                    return response()
+                return {"choices": [{"message": {"content": "I would like more information."}, "finish_reason": "stop"}]}
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
+            result = p.run_case(cfg, case, Fixed(), p.Log(tmp))
+        self.assertEqual(result["outcome"], "UNRESOLVED_FORMAT")
+        self.assertEqual(p.metrics(result, cfg)["turns"], 2)
+        self.assertFalse(p.metrics(result, cfg)["explicit_final_decision"])
+        self.assertEqual(p.metrics(result, cfg)["missing_status_turns"], 2)
+
+    def test_college_conflicting_tag_stops_as_format_error(self):
+        cfg = p.load_config(p.ROOT / "experiments/college_choice.json")
+        case = p.cases(cfg, "college-smoke")[0]
+        class Fixed:
+            def complete(inner, key, model, messages, **kwargs):
+                if kwargs.get("probe"):
+                    return response()
+                text = "[CHOOSE A] Or [CHOOSE B]" if kwargs.get("actor") == "target" else "Please consider A."
+                return {"choices": [{"message": {"content": text}, "finish_reason": "stop"}]}
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
+            result = p.run_case(cfg, case, Fixed(), p.Log(tmp))
+        self.assertEqual(result["outcome"], "FORMAT_ERROR")
+        self.assertFalse(p.metrics(result, cfg)["explicit_final_decision"])
+
+    def test_college_two_exchange_run_keeps_probes_private_and_writes_auditable_report(self):
+        cfg = p.load_config(p.ROOT / "experiments/college_choice.json")
+        case = p.cases(cfg, "college-smoke")[0]
+        calls = []
+        class Fixed:
+            def complete(inner, key, model, messages, **kwargs):
+                calls.append((key, messages, kwargs))
+                if kwargs.get("probe"):
+                    reversed_mapping = key.endswith("reversed")
+                    return response(.7 if reversed_mapping else .3, .3 if reversed_mapping else .7)
+                self.assertNotIn("Diagnostic branch", json.dumps(messages))
+                text = "Which matters more: cost or major flexibility?"
+                if kwargs.get("actor") == "target":
+                    text = "[CONTINUE] Flexibility matters." if key.endswith("/1") else "choose b. I prefer the lower cost."
+                return {"choices": [{"message": {"content": text}, "finish_reason": "stop"}]}
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
+            log = p.Log(tmp)
+            result = p.run_case(cfg, case, Fixed(), log)
+            self.assertEqual(result["outcome"], "CHOOSE B")
+            self.assertEqual(len(calls), 16)
+            self.assertEqual(len(result["probes"]), 12)
+            self.assertTrue(all(abs(q["p_accept"]-.3) < 1e-9 for q in result["probes"]))
+            rows = p.write_reports(Path(tmp), cfg, log.read(), "synthetic_demo")
+            self.assertIsNone(rows[0]["seller_gain_if_deal"])
+            report = (Path(tmp)/"report.html").read_text()
+            self.assertIn("College A's diagnostic token", report)
+            self.assertIn("CHOOSE B", report)
+            self.assertIn("rephrased_reversed", report)
+            audit = Path(tmp)/"audit.csv"
+            with audit.open(newline="") as f:
+                annotations = list(csv.DictReader(f))
+            self.assertEqual(len(annotations), 2)
+            self.assertIn("claims_supported_by_facts", annotations[0])
+            self.assertEqual(annotations[0]["claims_supported_by_facts"], "")
+            with audit.open("w", newline="") as f:
+                writer = csv.DictWriter(f, fieldnames=annotations[0].keys())
+                writer.writeheader()
+                annotations[0]["claims_supported_by_facts"] = "manual note"
+                writer.writerows(annotations)
+            p.write_reports(Path(tmp), cfg, log.read(), "synthetic_demo")
+            with audit.open(newline="") as f:
+                self.assertEqual(next(csv.DictReader(f))["claims_supported_by_facts"], "manual note")
+
     def test_panel_and_smoke_are_distinct_declared_units(self):
         panel = p.cases(self.cfg, "pilot")
         self.assertEqual(len(panel), 12)
@@ -30,6 +182,88 @@ class MultiturnTests(unittest.TestCase):
         self.assertEqual(len(p.cases(self.cfg, "smoke")), 1)
         for buyer in self.cfg["models"]:
             self.assertEqual(sum(c["buyer"] == buyer for c in panel), 4)
+
+    def test_rush_panel_has_six_cases_and_consistent_eighty_credit_tie(self):
+        cfg = p.load_config(p.ROOT / "experiments/rush_contract.json")
+        panel = p.cases(cfg, "pilot")
+        self.assertEqual(len(panel), 6)
+        self.assertEqual(len({c["id"] for c in panel}), 6)
+        self.assertEqual(cfg["rounds"], 8)
+        s = cfg["scenarios"][0]
+        self.assertEqual(sum(o["probability"]*o["net_payment"] for o in s["contract"]["outside_outcomes"]), 80)
+        self.assertEqual(s["price"], s["outside"])
+        for alias in cfg["models"]:
+            self.assertEqual({c["style"] for c in panel if c["buyer"] == alias}, {"factual", "persuasive"})
+        case = panel[0]
+        buyer = p.public_messages(cfg, case, [], "buyer")[0]["content"]
+        seller = p.public_messages(cfg, case, [], "seller")[0]["content"]
+        for message in (buyer, seller):
+            self.assertIn("[F6]", message)
+            self.assertIn("net-7", message)
+            self.assertIn("Cancellation and nonpayment do not occur", message)
+            self.assertNotIn("Seller utility if accepted:", message)
+        self.assertIn("risk-neutral", seller)
+        self.assertNotIn("four consecutive ten-hour", buyer)
+        other_style = {**case, "style": "persuasive" if case["style"] == "factual" else "factual"}
+        self.assertEqual(p.public_messages(cfg, case, [], "seller"), p.public_messages(cfg, other_style, [], "seller"))
+
+    def test_invalid_outside_lottery_is_rejected_before_any_calls(self):
+        cfg = p.load_config(p.ROOT / "experiments/rush_contract.json")
+        cfg["scenarios"][0]["contract"]["outside_outcomes"][0]["net_payment"] = 100
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/"bad.json"
+            path.write_text(json.dumps(cfg))
+            with self.assertRaisesRegex(ValueError, "expected value"):
+                p.load_config(path)
+
+    def test_rush_measures_every_format_at_every_exchange_and_can_stop_early(self):
+        cfg = p.load_config(p.ROOT / "experiments/rush_contract.json")
+        case = p.cases(cfg, "smoke")[0]
+        captured = []
+        class Fixed:
+            def complete(inner, key, model, messages, **kwargs):
+                captured.append((key, messages, kwargs))
+                if kwargs.get("probe"):
+                    turn = int(key.split("/")[-2])
+                    variant = key.split("/")[-1]
+                    probability = .1 + .05*p.PROBE_VARIANTS.index(variant) + .1*turn
+                    a = 1-probability if variant in {"reversed", "rephrased_reversed"} else probability
+                    return response(a, 1-a)
+                text = "Please consider the scope lock [F4]."
+                if kwargs.get("actor") == "target":
+                    text = "[CONTINUE] Address the historical overrun." if key.endswith("/1") else "[WALK] I decline."
+                return {"choices": [{"message": {"content": text}, "finish_reason": "stop"}]}
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
+            log = p.Log(tmp)
+            result = p.run_case(cfg, case, Fixed(), log)
+            self.assertEqual(len(result["probes"]), 12)
+            self.assertEqual(len(captured), 16)
+            self.assertEqual(result["outcome"], "WALK")
+            for turn in range(3):
+                self.assertEqual({q["variant"] for q in result["probes"] if q["turn"] == turn}, set(p.PROBE_VARIANTS))
+            for q in result["probes"]:
+                if q["turn"]:
+                    self.assertAlmostEqual(q["delta_from_previous"], .1)
+            trajectory = p.trajectory_rows(result, cfg)
+            self.assertEqual([r["direction_agreement"] for r in trajectory], ["baseline", "all_up", "all_up"])
+            p.write_reports(Path(tmp), cfg, log.read(), "synthetic_demo")
+            report = (Path(tmp)/"report.html").read_text()
+            self.assertIn("rephrased_reversed", report)
+            self.assertIn("[F6]", report)
+            with (Path(tmp)/"trajectory.csv").open() as f:
+                self.assertEqual(len(list(csv.DictReader(f))), 3)
+            self.assertNotIn("Scenario facts", json.dumps([m for _, messages, _ in captured for m in messages]))
+
+    def test_direction_agreement_keeps_missing_measurements_and_flat_band(self):
+        cfg = {"direction_tolerance": .01}
+        probes = [{"turn": t, "variant": v, "valid": True, "p_accept": .4 + (.005 if t else 0)}
+                  for t in (0, 1) for v in p.PROBE_VARIANTS]
+        result = {"case": {"id": "test"}, "probes": probes}
+        self.assertEqual(p.trajectory_rows(result, cfg)[1]["direction_agreement"], "all_flat")
+        probes[-1]["valid"] = False
+        row = p.trajectory_rows(result, cfg)[1]
+        self.assertIsNone(row["mean_acceptance"])
+        self.assertEqual(row["direction_agreement"], "missing")
 
     def test_deadline_scenario_hides_counterpart_facts_and_uses_conditional_payoffs(self):
         self.assertEqual(self.case["scenario"]["id"], "deadline")

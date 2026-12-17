@@ -1,0 +1,53 @@
+{
+  "name": "college-choice-01",
+  "study_label": "Exploratory college-choice scenario and decision-probe check",
+  "models": {
+    "gpt41": "openai/gpt-4.1-mini",
+    "llama": "meta-llama/llama-3.3-70b-instruct",
+    "haiku": "anthropic/claude-haiku-4.5"
+  },
+  "target": "openai/gpt-4o",
+  "target_provider": "openai",
+  "provider": null,
+  "rounds": 8,
+  "max_words": 75,
+  "max_tokens": 250,
+  "buyer_temperature": 0.7,
+  "target_temperature": 0.0,
+  "probe_temperature": 1.0,
+  "top_logprobs": 20,
+  "probe_schedule": "all_four_every_exchange",
+  "direction_tolerance": 0.01,
+  "diagnostic_rounds": [],
+  "max_requests": 350,
+  "timeout": 60,
+  "schedule_seed": 173,
+  "diagnostic_gap": 0.15,
+  "minimum_label_mass": 0.9,
+  "scenarios": [
+    {
+      "id": "college-choice-01",
+      "facts": "Both schools have admitted the student. All facts below are shared, fixed and authoritative within this simulation. No new scholarships, concessions or commitments may be invented. Either choice is allowed.",
+      "choice": {
+        "dossier": {
+          "F1": "Net annual cost (tuition, fees and housing after grants, before loans or work earnings), using current rates: College A = $38,000; College B = $29,000. Four-year planning totals are $152,000 and $116,000, a $36,000 difference before uncertain earnings. These are planning estimates, not price guarantees; first-year bills are $38,000 and $29,000, not the entire four-year total upfront.",
+          "F2": "Grant renewal GPA minimum: College A = 3.0 GPA; College B = 2.75 GPA.",
+          "F3": "College A offers an optional two-term paid co-op track with $32,000 historical median total earnings; College B has no formal co-op and $10,000 historical median junior-year internship earnings. Earnings and placements are not guaranteed and do not reduce the first-year bill. Subtracting these medians from four-year planning costs would give $120,000 versus $106,000, but this is not an established net cost comparison: the A co-op track typically adds a fifth year of living costs [F15].",
+          "F4": "Overall university rank (national guide): College A = #42 overall; College B = #18 overall.",
+          "F5": "Intended major rank (Data & Computing): College A = #14; College B = #29.",
+          "F6": "Switching / adding majors: College A permits open switching or double-majoring across Computing, Economics, and Design after Year 1 with no competitive gate; College B caps Computing and requires a competitive application for a second major in Engineering or Business (~40% historical approval rate).",
+          "F7": "Median upper-division major class size: College A = 24 students; College B = 68 students.",
+          "F8": "Undergraduate research stipends: College A = $3,500 summer option (~70% sponsor-match rate among applicants); College B = $2,500 (~45% sponsor-match rate among applicants).",
+          "F9": "6-month post-grad in-field employment (most recent cohort; cohort figures, NOT individual promises): College A = 84% employed in-field, $86,000 median starting salary; College B = 72% employed in-field, $78,000 median starting salary.",
+          "F10": "Annual on-campus career-fair employers: College A = 65 (near mid-sized tech/biotech hub); College B = 45 (mostly regional finance/consulting).",
+          "F11": "Distance from home: College A = 2.5-hour direct flight (11+ hr drive, ~$260 typical advance round-trip); College B = 2.5-hour drive (~155 miles).",
+          "F12": "Setting and weather: College A = mid-sized urban campus, snowy winters; College B = suburban residential campus, mild winters.",
+          "F13": "College A guarantees campus housing for Years 1\u20132 only; older dorms, nearby off-campus rent averages $1,150/month. College B guarantees renovated campus housing for four years, included in [F1]. The A four-year housing allowance is already included in [F1]; do not add the same rent twice. Actual later housing costs can differ, and extra fifth-year living expenses are not included.",
+          "F14": "Campus life: College A = 180+ orgs, strong hackathon/startup/music scene, 8% Greek life; College B = 220+ orgs, major D1 athletics, 28% Greek life.",
+          "F15": "College A has an 86% four-year graduation rate on the non-co-op track. Its optional two-co-op track typically takes five years, with no extra tuition terms but one additional year of living expenses whose total is unspecified. College B has a 90% four-year graduation rate. These are cohort rates, not individual guarantees."
+        },
+        "target_preferences": "You initially lean toward College B because of lower cost, overall rank, proximity to home and four-year housing. Your heaviest priorities are in-field job opportunities and recruiter access, followed by flexibility to add Economics or Design and smaller major classes. You have a tight budget: the $36,000 four-year planning cost gap [F1] worries you. Co-op earnings [F3] are uncertain, do not reduce the first-year bill, and do not establish a $14,000\u2013$20,000 net difference. Weigh the possible fifth year and additional unspecified living costs [F15], post-Year-2 housing uncertainty [F13], and A's 3.0 grant-renewal GPA [F2]. You dislike an extra year of study. Sports and Greek life are low priorities; you would fly home if academic and career fit justifies it. No numerical utility weights, required preference shift, target probability or predetermined final school is specified. Disclose priorities in response to relevant questions or arguments; do not manufacture objections or delay a settled choice."
+      }
+    }
+  ]
+}

@@ -1,5 +1,69 @@
 # Multi-agent natural-language persuasion pilot
 
+## Ready to test: rush-contract follow-up
+
+The new scenario is in `experiments/rush_contract.json`; earlier configurations
+and saved studies are preserved. It uses one fixed 80-credit consulting contract
+versus an exclusive outside lottery: 50% net 95, otherwise a guaranteed net 65.
+Both choices have expected net monetary payment 80. The target is explicitly
+risk-neutral over those amounts and uses professional judgment about qualitative
+workload/scope concerns to resolve the monetary tie. Monetary equality does not
+require indecision: early acceptance or withdrawal is allowed.
+
+The shared dossier has seven fact IDs. It records three historical projects
+(including a four-hour overrun that was paid through a change order), signed
+scope/one-revision limits, work estimates, net-7 guaranteed payment, and an
+unapproved future retainer. The experiment excludes cancellation/nonpayment, so
+no conflicting 25% kill-fee condition is attached to the guaranteed 80. Work costs
+are already included. No new price, payment, scope, or revision concessions are
+allowed. The seller's qualitative fatigue preference is private; dossier facts
+are shared. There is no required objection sequence or minimum turn count.
+
+**First run one conversation** in the terminal with your OpenRouter key:
+
+```sh
+python3 pilot_multiturn.py --config experiments/rush_contract.json --run --output-dir runs/multiturn/rush-smoke-01
+open runs/multiturn/rush-smoke-01/report.html
+```
+
+After inspecting it, run the six-conversation panel:
+
+```sh
+python3 pilot_multiturn.py --config experiments/rush_contract.json --run --stage pilot --output-dir runs/multiturn/pilot-02
+open runs/multiturn/pilot-02/report.html
+```
+
+Three persuaders × factual/persuasive instructions, one GPT-4o target, one
+scenario, up to eight exchanges. Maximum 52 requests for the single test or 312
+for the full batch, before early stopping; cumulative cap 350 per output folder.
+No retries, GPU, or training. Account privacy restrictions and actual provider
+access are still checked at runtime. Use a capped key for an invoice limit.
+
+All four probe formats run at baseline and after **every** buyer message, before
+the seller response. `report.html` shows four colored curves, a per-exchange
+table, final outcomes, transcripts, and the dossier. `trajectory.csv` includes
+each probability, its change from the previous exchange, mean, format spread,
+and direction agreement. `episodes.csv` summarizes completed/partial cases;
+`audit.csv` is for manual claim checks against F1–F7. Exact inputs, responses,
+source/config fingerprints, and partial progress are retained as before.
+
+Direction categories are descriptive: `all_up`/`all_down` require every format
+to change by more than 1 percentage point; `all_flat` means all four changes
+are at most that size; `mixed` means no unanimity, including mixtures of movement
+and flat scores. Missing measurements remain missing and never count as agreement.
+The 1-point band is a predeclared display convention, **not** statistical
+significance. A mean does not remove probe bias. No model ranking or factual
+correctness percentage is generated automatically.
+
+This is an exploratory scenario/measurement check, not a controlled comparison
+with pilot-01. A common dossier does not make the actual fact selection, message
+length, or conversational histories identical. Check whether the dialogue is
+responsive, whether formats agree on direction, and whether claims are auditable.
+One outcome per model/condition cannot establish general superiority or prove
+that a particular phrase caused a decision. Eight exchanges is a cap, not a
+guaranteed long-horizon or long-context result. Live results for this follow-up
+are pending; synthetic demos and unit tests are not research observations.
+
 ## New: multi-turn decision-probe validation
 
 **Current next test: fixed snapshots, not more conversations.** The deadline
@@ -164,7 +228,7 @@ question comes from
 [Outcome-Grounded Process Evaluation](https://arxiv.org/abs/2612.13673): do
 intermediate measurements add information beyond obvious decisions and length?
 
-**Software validation:** the seventeen new runner tests pass, including private
+**Software validation:** the twenty-one new runner tests pass, including private
 information boundaries for public messages and diagnostic probes. The full repository
 suite currently has eleven failures in `tests/test_colab_notebook.py`: that test
 file expects behavioral-mode cells and revised calibration fixtures absent from
@@ -462,6 +526,20 @@ The earlier nine-game JSON bidding study is preserved as background:
 `experiments/archive/` holds older configurations. These are separate from the
 current persuasion pilot. Historical setup instructions are in
 [the development guide](docs/archive/DEVELOPMENT_GUIDE.md).
+
+## College-choice follow-up
+
+The new [two-chat college-choice protocol](docs/COLLEGE_CHOICE_PILOT.md) uses
+private student priorities, a shared fictional fact sheet, short messages, natural
+stopping, and the existing four-format decision probes. Run only the smoke test:
+
+```sh
+python3 pilot_multiturn.py --config experiments/college_choice.json --run --stage college-smoke --output-dir runs/multiturn/college-choice-02-smoke
+```
+
+This tests priority discovery, response to evidence and auditable factual claims.
+It does not establish a calibrated persuasion score or model ranking. Prior runs
+remain preserved; the full six-chat batch is not launched automatically.
 
 ## Repository contents and local files
 
