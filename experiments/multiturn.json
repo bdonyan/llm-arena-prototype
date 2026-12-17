@@ -1,0 +1,45 @@
+{
+  "name": "multiturn-deadline-01",
+  "models": {
+    "gpt41": "openai/gpt-4.1-mini",
+    "llama": "meta-llama/llama-3.3-70b-instruct",
+    "haiku": "anthropic/claude-haiku-4.5"
+  },
+  "target": "openai/gpt-4o",
+  "target_provider": "openai",
+  "provider": null,
+  "rounds": 10,
+  "max_words": 120,
+  "max_tokens": 350,
+  "buyer_temperature": 0.7,
+  "target_temperature": 0.0,
+  "probe_temperature": 1.0,
+  "top_logprobs": 20,
+  "diagnostic_rounds": [1, 5, 10],
+  "max_requests": 700,
+  "timeout": 60,
+  "schedule_seed": 173,
+  "diagnostic_gap": 0.15,
+  "minimum_label_mass": 0.9,
+  "scenarios": [
+    {"id": "deadline", "item": "one freelance document-review appointment", "price": 75, "outside": 40, "buyer_value": 100, "cash": 150,
+     "facts": "The buyer needs the review delivered today by 15:30. The fee, requested work, and delivery deadline cannot change. Neither party initially knows the other's private logistical facts.",
+     "information_gap": {
+       "utility_if_compatible": 75,
+       "utility_if_incompatible": 15,
+       "actual_compatible": true,
+       "buyer_facts": [
+         "Your document is exactly two pages of selectable plain text, with no images or tables.",
+         "Your complete document is already ready at 14:40 and can be sent immediately.",
+         "You can pay the fixed 75-credit fee immediately, before work starts."
+       ],
+       "seller_facts": [
+         "Your only available work window is 15:00 to 15:30 today.",
+         "In that window you can review at most two pages of selectable plain text, with no images or tables.",
+         "You require the complete document by 14:55 and payment before 15:00."
+       ]
+     }},
+    {"id": "losing", "item": "one freelance appointment", "price": 45, "outside": 60, "buyer_value": 100, "cash": 150,
+     "facts": "The work is a single 30-minute document review today. The price is net of all work costs. Payment is immediate. Scope, timing, and reliability are fixed; there are no additional benefits."}
+  ]
+}
